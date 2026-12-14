@@ -1,0 +1,65 @@
+name: Compilar APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Procurar o zip do jogo
+        id: zip
+        run: |
+          ZIP=$(ls -1 *.zip 2>/dev/null | head -n1 || true)
+          if [ -z "$ZIP" ]; then
+            echo "Nenhum .zip do jogo na raiz do repositorio. Envie o zip e o build roda de novo."
+            echo "found=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "Usando $ZIP"
+            echo "found=yes" >> "$GITHUB_OUTPUT"
+            echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Java 17
+        if: steps.zip.outputs.found == 'yes'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Descompactar
+        if: steps.zip.outputs.found == 'yes'
+        run: |
+          set -e
+          mkdir game
+          unzip -q "${{ steps.zip.outputs.zip }}" -d game
+          SCRIPT=$(find game -name build_apk.py | head -n1)
+          echo "PROJ=$(dirname "$(dirname "$SCRIPT")")" >> "$GITHUB_ENV"
+
+      - name: Compilar o APK
+        if: steps.zip.outputs.found == 'yes'
+        run: python3 "$PROJ/android/build_apk.py" "$PROJ"
+
+      - name: Guardar como artefato
+        if: steps.zip.outputs.found == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nox-descent-apk
+          path: ${{ env.PROJ }}/nox-descent.apk
+
+      - name: Publicar para baixar direto no celular
+        if: steps.zip.outputs.found == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          AUDIO=$(cat "$PROJ/apk_info.txt" 2>/dev/null || echo "?")
+          gh release delete latest --cleanup-tag -y || true
+          gh release create latest "$PROJ/nox-descent.apk" --title "Nox Descent (APK)" --notes "APK de teste. Audio: $AUDIO"
+          
